@@ -712,8 +712,11 @@ impl TaskScreen {
       }
       MouseEventKind::Up(_) => {
         self.mouse_down = None;
-        self.drag = None;
         self.drag_scroll_at = None;
+        // Releasing a drag copies the selection, as pressing `c` does.
+        if self.drag.take().is_some() {
+          self.copy_yank();
+        }
       }
       MouseEventKind::ScrollUp => {
         self.scroll(self.wheel_lines as i32, ScrollUnit::Line)
@@ -1270,16 +1273,57 @@ mod tests {
     let text = screen.copy.as_ref().unwrap().state.selected_text().unwrap();
     assert!(text.starts_with("34\nline35\nline36\nline37\n"), "{text:?}");
 
-    // Release ends the drag and the timer; a stray tick does nothing.
+    // Release ends the drag and the timer, copies and leaves copy mode; a
+    // stray tick does nothing.
     input(
       &mut screen,
       observer,
       mouse(MouseEventKind::Up(MouseButton::Left), 4, 0),
     );
     assert!(screen.drag_scroll_deadline().is_none());
+    assert!(screen.copy.is_none());
     screen.drag_scroll_tick();
-    assert_eq!(copy_offset(&screen), 3);
-    assert_eq!(copy_end(&screen), Pos { y: -3, x: 4 });
+    assert!(screen.copy.is_none());
+  }
+
+  #[tokio::test]
+  async fn release_after_drag_copies_and_leaves_copy_mode() {
+    let (mut screen, observer, mut rx) = screen_with_history().await;
+    let _ = take_notifies(&mut rx);
+    input(
+      &mut screen,
+      observer,
+      mouse(MouseEventKind::Down(MouseButton::Left), 0, 10),
+    );
+    input(
+      &mut screen,
+      observer,
+      mouse(MouseEventKind::Drag(MouseButton::Left), 4, 12),
+    );
+    input(
+      &mut screen,
+      observer,
+      mouse(MouseEventKind::Up(MouseButton::Left), 4, 12),
+    );
+    assert!(take_notifies(&mut rx).contains(&"yank"));
+    assert!(screen.copy.is_none());
+  }
+
+  #[tokio::test]
+  async fn click_without_drag_does_not_copy() {
+    let (mut screen, observer, mut rx) = screen_with_history().await;
+    let _ = take_notifies(&mut rx);
+    input(
+      &mut screen,
+      observer,
+      mouse(MouseEventKind::Down(MouseButton::Left), 0, 10),
+    );
+    input(
+      &mut screen,
+      observer,
+      mouse(MouseEventKind::Up(MouseButton::Left), 0, 10),
+    );
+    assert!(!take_notifies(&mut rx).contains(&"yank"));
   }
 
   #[tokio::test]

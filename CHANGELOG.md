@@ -16,6 +16,7 @@
   `stop: {keys: ["<C-c>"]}`
 - Windows: empty arguments, and arguments with `"` or a trailing `\`,
   reach the program as written
+- Releasing a mouse drag in a task pane copies the selection, as `c` does
 
 ## 0.11.0 - 2026-12-03
 
