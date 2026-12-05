@@ -5,7 +5,7 @@
 //! terminal it shows (`link`, `pane`).
 
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc::{
   UnboundedReceiver, UnboundedSender, unbounded_channel,
@@ -27,7 +27,7 @@ use crate::{
       runner_select::RunnerSelectModal,
     },
     pane::{Pane, PaneCtl, PaneEvent},
-    state::{ConfigStatus, Scope, State},
+    state::{ConfigStatus, Scope, State, Toast},
     task_tree::{Node, TaskTree},
     theme::{BlockTheme, Theme},
     ui_header::{HeaderInfo, render_header},
@@ -142,6 +142,7 @@ pub fn start(setup: Setup) -> Started {
       config: ConfigStatus::default(),
       drag: None,
       copy: false,
+      copied: None,
       all_projects: false,
     },
     config: setup.config,
@@ -255,6 +256,10 @@ impl App {
         }
         () = sleep_until(self.state.toast.as_ref().map(|toast| toast.until)) => {
           self.state.toast = None;
+          self.dirty = true;
+        }
+        () = sleep_until(self.state.copied.as_ref().map(|copied| copied.until)) => {
+          self.state.copied = None;
           self.dirty = true;
         }
       }
@@ -895,7 +900,17 @@ impl App {
         self.state.copy = pane.state.copy;
         self.dirty = true;
       }
-      PaneEvent::Copy(text) => self.yank(text),
+      PaneEvent::Copy(text) => {
+        let n = text.chars().count();
+        let unit = if n == 1 { "char" } else { "chars" };
+        self.state.copied = Some(Toast {
+          text: format!(" copied {n} {unit} to clipboard "),
+          error: false,
+          until: Instant::now() + COPIED,
+        });
+        self.dirty = true;
+        self.yank(text);
+      }
       PaneEvent::Ended(why) => {
         self.pane = None;
         self.state.copy = false;
@@ -994,6 +1009,9 @@ fn wire_scroll_unit(unit: ScrollUnit) -> wire_screen::ScrollUnit {
 }
 
 /// Waits until `at`, or for ever without one.
+/// How long the copied notice stays over the terminal.
+const COPIED: Duration = Duration::from_secs(2);
+
 async fn sleep_until(at: Option<Instant>) {
   match at {
     Some(at) => tokio::time::sleep_until(at.into()).await,

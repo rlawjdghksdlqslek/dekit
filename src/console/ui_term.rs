@@ -13,6 +13,7 @@ use crate::kernel::task_path::TaskPath;
 use crate::term::{
   Frame, Grid, Palette,
   cell::{CellText, TextKind},
+  color::Color,
   grid::{Pos, Rect},
   style::{LinkId, Style, StyleId},
 };
@@ -76,6 +77,11 @@ pub fn render_term(
 
   let inner = block.inner();
   render_frame(frame, inner, grid, &theme.palette);
+  if let Some(copied) = &state.copied {
+    let width = inner.width.min(frame.size.width);
+    let shown = Rect::new(inner.x, inner.y, width, inner.height);
+    render_copied(&copied.text, shown, grid, &theme.palette);
+  }
 
   if active
     && let Some(cursor) = frame.cursor
@@ -88,6 +94,20 @@ pub fn render_term(
     });
     grid.cursor_style = frame.cursor_style;
   }
+}
+
+/// `text` in the top-right corner of `area`, where the COPY badge sits,
+/// in its colors as `render_frame` maps them.
+fn render_copied(text: &str, area: Rect, grid: &mut Grid, palette: &Palette) {
+  let width = text.width() as u16;
+  if width > area.width || area.height == 0 {
+    return;
+  }
+  let style = Style::default()
+    .fg(palette.fg(Color::BLACK).into())
+    .bg(palette.bg(Color::BRIGHT_YELLOW).into());
+  let at = Rect::new(area.right() - width, area.y, width, 1);
+  grid.draw_text(at, text, style);
 }
 
 /// In place of a terminal, what a group row stands for.
@@ -281,6 +301,7 @@ mod tests {
       config: ConfigStatus::default(),
       drag: None,
       copy: false,
+      copied: None,
       all_projects: false,
     };
     let theme = Theme::dark();
@@ -349,5 +370,36 @@ mod tests {
     render_term(grid.area(), &mut grid, &state, Some(&shown), &theme);
     let top = grid.row_text(0);
     assert!(top.contains("… • 88%"), "{top}");
+  }
+
+  #[test]
+  fn copied_notice_sits_in_the_top_right_corner() {
+    let palette = Theme::dark().palette;
+    let mut grid = Grid::new(
+      Size {
+        width: 40,
+        height: 4,
+      },
+      0,
+    );
+    let text = " copied 5 chars to clipboard ";
+    render_copied(text, Rect::new(2, 1, 36, 3), &mut grid, &palette);
+    // Ends at the area's right edge, column 38, on its first row.
+    assert_eq!(
+      grid.row_text(1),
+      format!("{} copied 5 chars to clipboard", " ".repeat(9))
+    );
+    assert_eq!(grid.row_text(2), "");
+
+    // Too narrow for the whole notice: none of it.
+    let mut grid = Grid::new(
+      Size {
+        width: 20,
+        height: 2,
+      },
+      0,
+    );
+    render_copied(text, Rect::new(0, 0, 20, 2), &mut grid, &palette);
+    assert_eq!(grid.row_text(0), "");
   }
 }
